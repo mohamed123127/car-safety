@@ -64,7 +64,7 @@ static const uint32_t SLEEP_DEBOUNCE_MS     = 250;
 //  Tiny model (driver eyes), photos arrive over WiFi: POST /frame 
 #define WIFI_SSID     "Wokwi-GUEST"   // on a real board, put your network here
 #define WIFI_PASSWORD ""
-// Local Docker broker. Use its LAN DNS name or IP on a physical board.
+// Use the Docker host's LAN address when running on a physical board.
 #define MQTT_HOST "mqtt.local"
 #define MQTT_PORT 8883
 #define MQTT_TELEMETRY_TOPIC "m2i2a/driver-monitor/edge/telemetry"
@@ -511,7 +511,7 @@ void tinyModelTask(void *) {
   }
 }
 
-// BigModel: MQTT Fog result plus sensor telemetry. MQTT stays on 1883 in Wokwi.
+// Receive Fog predictions and publish sensor telemetry over MQTT/TLS.
 void bigModelTask(void *) {
   TickType_t lastWake = xTaskGetTickCount();
   bool wifiStarted = false;

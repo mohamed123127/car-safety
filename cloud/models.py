@@ -24,7 +24,7 @@ class SensorReading(Base):
     device_id: Mapped[str] = mapped_column(String(64), index=True)
     driver_id: Mapped[str] = mapped_column(String(64), index=True)
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
-    # Generic payload: the sensor/input schema belongs to the AI team, so it is stored as JSON.
+    # Sensor fields vary by device, so they are stored as JSON.
     values: Mapped[dict] = mapped_column(JSON, default=dict)
     simulated: Mapped[bool] = mapped_column(Boolean, default=False)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

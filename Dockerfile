@@ -13,5 +13,4 @@ COPY dashboard ./dashboard
 COPY models ./models
 COPY certs ./certs
 EXPOSE 8000
-# command is set per-service in docker-compose.yml
 CMD ["python", "-m", "uvicorn", "cloud.api:app", "--host", "0.0.0.0", "--port", "8000"]

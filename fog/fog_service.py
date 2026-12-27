@@ -195,11 +195,8 @@ def handle_image(client, image_payload):
             "decision": decision,
             "sensors": sensors,
         }
-        # Return model results and final Fog decision to Edge via MQTT.
         publish_json(client, EDGE_RESULT_TOPIC, result)
-        # Also publish the alert stream for Cloud/dashboard subscribers.
         publish_json(client, ALERT_TOPIC, result)
-        # Forward into Store-and-Forward Fog Gateway -> Cloud DB -> Dashboard.
         forward_to_gateway(build_gateway_events(result, inf_ms=inf_ms))
         print("\n--- IMAGE INFERENCE / FOG RESULT ---")
         print(json.dumps(result, indent=2, ensure_ascii=False))

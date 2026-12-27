@@ -1,7 +1,7 @@
-# Cloud + Fog + API + DB + Dashboard + local TLS MQTT broker.
+# Core services and optional test services.
 #   docker compose up --build
-#   docker compose --profile sim up simulator     # push synthetic traffic through Fog
-#   docker compose --profile mqtt up fog-mqtt     # run the Fog MQTT AI service
+#   docker compose --profile sim up simulator
+#   docker compose --profile mqtt up fog-mqtt
 services:
   mqtt:
     image: eclipse-mosquitto:2
@@ -54,9 +54,9 @@ services:
       CLOUD_URL: http://cloud-api:8000
       API_KEY: ${API_KEY:-}
       FOG_ID: fog_001
-      FOG_BUFFER_PATH: /data/fog_buffer.jsonl     # survives Fog restarts
+      FOG_BUFFER_PATH: /data/fog_buffer.jsonl
     volumes: [fogdata:/data]
-    depends_on: [cloud-api]       # NOT service_healthy: Fog must also start/work when Cloud is down
+    depends_on: [cloud-api]       # Fog remains available during Cloud outages.
     ports: ["8100:8100"]
 
   fog-mqtt:
