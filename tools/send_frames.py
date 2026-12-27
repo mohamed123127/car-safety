@@ -3,25 +3,35 @@
 
     python3 tools/send_frames.py photos [interval_ms] [url]
 """
-import os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
+import os, re, sys, time, urllib.error, urllib.parse, urllib.request
+
+import cv2
+import numpy as np
 
 
 def small_jpg(path):
-    """The photo at most 320 pixels wide or high, made with macOS sips. The original file is not changed."""
-    if not shutil.which("sips"):
-        with open(path, "rb") as f:
-            return f.read()
-    with tempfile.TemporaryDirectory() as tmp:
-        out = os.path.join(tmp, "small.jpg")
-        source = path
-        with open(path, "rb") as f:
-            progressive = b"\xff\xc2" in f.read()
-        if progressive:  # the board needs baseline: going through BMP removes the progressive coding
-            source = os.path.join(tmp, "photo.bmp")
-            subprocess.run(["sips", "-s", "format", "bmp", path, "--out", source], capture_output=True, check=True)
-        subprocess.run(["sips", "-Z", "320", "-s", "format", "jpeg", source, "--out", out], capture_output=True, check=True)
-        with open(out, "rb") as f:
-            return f.read()
+    """Resize/re-encode for the board (320 px max, 512 KB max)."""
+    with open(path, "rb") as fh:
+        encoded = np.frombuffer(fh.read(), dtype=np.uint8)
+    image = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+    if image is None:
+        raise ValueError(f"Cannot decode image: {path}")
+
+    height, width = image.shape[:2]
+    scale = min(1.0, 320 / max(width, height))
+    if scale < 1.0:
+        image = cv2.resize(image, (max(1, round(width * scale)), max(1, round(height * scale))),
+                           interpolation=cv2.INTER_AREA)
+
+    while True:
+        ok, result = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 82])
+        if ok and len(result) <= 512 * 1024:
+            return result.tobytes()
+        height, width = image.shape[:2]
+        if max(width, height) <= 64:
+            raise ValueError(f"Could not compress image below 512 KB: {path}")
+        image = cv2.resize(image, (max(1, round(width * 0.8)), max(1, round(height * 0.8))),
+                           interpolation=cv2.INTER_AREA)
 
 
 folder = sys.argv[1] if len(sys.argv) > 1 else "photos"

@@ -5,7 +5,10 @@
 #include <esp_timer.h>
 #include <math.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <WebServer.h>
+#include <PubSubClient.h>
+#include "mqtt_ca.h"
 #include "tiny-model/crop.h"
 #include "tiny-model/eye_extractor.h"
 #include "tiny-model/eye_state.h"
@@ -61,6 +64,11 @@ static const uint32_t SLEEP_DEBOUNCE_MS     = 250;
 //  Tiny model (driver eyes), photos arrive over WiFi: POST /frame 
 #define WIFI_SSID     "Wokwi-GUEST"   // on a real board, put your network here
 #define WIFI_PASSWORD ""
+// Local Docker broker. Use its LAN DNS name or IP on a physical board.
+#define MQTT_HOST "mqtt.local"
+#define MQTT_PORT 8883
+#define MQTT_TELEMETRY_TOPIC "m2i2a/driver-monitor/edge/telemetry"
+#define MQTT_RESULT_TOPIC "driver-safety/fog/prediction"
 static const size_t   MAX_IMAGE_BYTES    = 512 * 1024;
 static const int      SLEEP_AFTER_FRAMES = 3;      // closed eyes in this many photos in a row = asleep
 static const long long MAX_GAP_MS        = 10000;  // a longer hole between photos restarts the count
@@ -252,6 +260,9 @@ bool readHeadlightsSwitch() { return digitalRead(PIN_LIGHTS_SW) == HIGH; }
 // Tiny model: crop the eyes of a photo and decide if the driver sleeps.
 // Only tinyModelTask uses the variables below.
 static WebServer server(80);
+static WiFiClientSecure mqttNetwork;
+static PubSubClient mqttClient(mqttNetwork);
+static bool g_fogDanger = false;
 static void    *g_arena = nullptr;       // working memory of the face detector
 static uint8_t *g_image = nullptr;       // the received JPG
 static size_t   g_imageLen = 0;
@@ -353,11 +364,36 @@ static bool tinyModelBegin() {
 }
 
 BigModelResult bigModelPredict() {
-  vTaskDelay(pdMS_TO_TICKS(BIG_MODEL_LATENCY_MS));
   BigModelResult r;
   r.ok = true;
-  r.sleepy = g_sleepButtonActive;
+  r.sleepy = g_fogDanger;
   return r;
+}
+
+static void fogResultCallback(char *topic, uint8_t *payload, unsigned int length) {
+  (void)topic;
+  static char message[4096];
+  const unsigned int n = length < sizeof(message) - 1 ? length : sizeof(message) - 1;
+  memcpy(message, payload, n);
+  message[n] = '\0';
+  g_fogDanger = strstr(message, "\"danger\": true") != nullptr ||
+                strstr(message, "\"danger\":true") != nullptr;
+}
+
+static void publishTelemetry(const SensorData &s) {
+  if (!mqttClient.connected()) return;
+  ModelState model;
+  xSemaphoreTake(modelMutex, portMAX_DELAY);
+  model = g_model;
+  xSemaphoreGive(modelMutex);
+  char body[512];
+  const bool alarm = g_sleepButtonActive || model.tinySleepy || g_fogDanger;
+  snprintf(body, sizeof(body),
+    "{\"device\":\"esp32-sim-01\",\"alarm\":%s,\"eye\":\"%s\",\"driver\":\"%s\",\"sensors\":{\"speed\":%u,\"light\":%.1f,\"fog\":%.1f,\"rain\":%s,\"headlights_on\":%s}}",
+    alarm ? "true" : "false", model.tinySleepy ? "SLEEPY" : "AWAKE",
+    alarm ? "FATIGUE" : "ACTIVE", s.speedKmh, s.lux, s.humidity,
+    s.rain ? "true" : "false", s.headlightsOn ? "true" : "false");
+  mqttClient.publish(MQTT_TELEMETRY_TOPIC, body, false);
 }
 
 // Rules
@@ -475,10 +511,29 @@ void tinyModelTask(void *) {
   }
 }
 
-// BigModel: fog/cloud model, slow period (network request).
+// BigModel: MQTT Fog result plus sensor telemetry. MQTT stays on 1883 in Wokwi.
 void bigModelTask(void *) {
   TickType_t lastWake = xTaskGetTickCount();
+  bool wifiStarted = false;
   while(true) {
+    if (WiFi.status() != WL_CONNECTED && !wifiStarted) {
+      WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+      wifiStarted = true;
+    }
+    if (WiFi.status() == WL_CONNECTED) {
+      if (!mqttClient.connected()) {
+        mqttClient.setServer(MQTT_HOST, MQTT_PORT);
+        mqttClient.setCallback(fogResultCallback);
+        String clientId = String("car-safety-") + String((uint32_t)ESP.getEfuseMac(), HEX);
+        if (mqttClient.connect(clientId.c_str())) mqttClient.subscribe(MQTT_RESULT_TOPIC, 1);
+      }
+      mqttClient.loop();
+    }
+    SensorData telemetry = {};
+    xSemaphoreTake(decisionMutex, portMAX_DELAY);
+    telemetry = g_decision.s;
+    xSemaphoreGive(decisionMutex);
+
     uint32_t t = millis();
     BigModelResult r = bigModelPredict();
     uint32_t ms = millis() - t;
@@ -488,6 +543,7 @@ void bigModelTask(void *) {
     g_model.bigSleepy = r.sleepy;
     g_model.bigMs = ms;
     xSemaphoreGive(modelMutex);
+    publishTelemetry(telemetry);
 
     vTaskDelayUntil(&lastWake, pdMS_TO_TICKS(BIG_MODEL_PERIOD_MS));
   }
@@ -634,6 +690,7 @@ void displayTask(void *) {
 //  Setup 
 void setup() {
   Serial.begin(115200);
+  mqttNetwork.setCACert(MQTT_CA_CERT);
 
   pinMode(PIN_LED_RED, OUTPUT);
   pinMode(PIN_LED_YELLOW, OUTPUT);
