@@ -180,6 +180,8 @@ def main() -> None:
     parser.add_argument("url", nargs="?", default="http://localhost:8180", help="Edge Wokwi forwarded URL")
     parser.add_argument("--dashboard", action="store_true",
                         help="also publish to Fog Keras and forward Edge results to the dashboard")
+    parser.add_argument("--start-index", type=int, default=0,
+                        help="start at this zero-based image index (useful to resume a folder run)")
     args = parser.parse_args()
 
     project_root = Path(__file__).resolve().parents[1]
@@ -193,6 +195,9 @@ def main() -> None:
     ) if folder.is_dir() else []
     if not names:
         raise SystemExit(f"No JPG/JPEG photos found in {folder}")
+    if args.start_index < 0 or args.start_index >= len(names):
+        raise SystemExit(f"--start-index must be between 0 and {len(names) - 1}")
+    names = names[args.start_index:]
 
     gateway_url = os.getenv("FOG_GATEWAY_URL", "http://localhost:8100")
     sensor_topic = os.getenv("MQTT_SENSOR_TOPIC", "driver-safety/edge/sensors")
@@ -223,22 +228,29 @@ def main() -> None:
             if index == 0:
                 headers["X-Detect"] = "1"
             request = urllib.request.Request(f"{args.url.rstrip('/')}/frame", data=body, headers=headers)
+            edge_result = None
             try:
                 with urllib.request.urlopen(request, timeout=180) as response:
                     edge_result = response.read().decode().strip()
                 print(f"Edge {path.name}: {edge_result}")
-                if args.dashboard:
-                    forward_edge_events(gateway_url, edge_events(edge_result, path.name))
             except urllib.error.HTTPError as error:
                 print(f"{path.name}: Edge returned {error.code}: {error.read().decode().strip()}")
-                continue
             except OSError as error:
-                raise SystemExit(f"{path.name}: cannot reach Edge at {args.url}: {error}") from error
+                print(f"{path.name}: Edge request failed at {args.url}: {error}")
+
+            if args.dashboard and edge_result:
+                try:
+                    forward_edge_events(gateway_url, edge_events(edge_result, path.name))
+                except Exception as error:
+                    print(f"  Edge result could not reach Fog gateway: {error}")
 
             if mqtt_client:
-                publish = mqtt_client.publish(image_topic, payload=body, qos=1)
-                publish.wait_for_publish(timeout=10)
-                print(f"  Keras image -> Fog MQTT: published to {image_topic}")
+                try:
+                    publish = mqtt_client.publish(image_topic, payload=body, qos=1)
+                    publish.wait_for_publish(timeout=10)
+                    print(f"  Keras image -> Fog MQTT: published to {image_topic}")
+                except Exception as error:
+                    print(f"  Keras image could not reach Fog MQTT: {error}")
             time.sleep(max(0, args.interval_ms / 1000 - (time.time() - started)))
     finally:
         if mqtt_client:
