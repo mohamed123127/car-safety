@@ -62,7 +62,7 @@ static const uint32_t DISPLAY_REFRESH_MS    = 1000;  // also refreshed after eac
 static const uint32_t SLEEP_DEBOUNCE_MS     = 250;
 
 //  Tiny model (driver eyes), photos arrive over WiFi: POST /frame 
-#define WIFI_SSID     "Wokwi-GUEST"   // on a real board, put your network here
+#define WIFI_SSID     "Wokwi-GUEST" 
 #define WIFI_PASSWORD ""
 // Local Docker broker. Use its LAN DNS name or IP on a physical board.
 #define MQTT_HOST "mqtt.local"
