@@ -25,9 +25,9 @@ except ImportError:
 
 
 def _import_inference():
-    try:
+    if __package__:
         from fog.model_inference import load_models, infer_image_bytes
-    except ImportError:
+    else:
         from model_inference import load_models, infer_image_bytes
     return load_models, infer_image_bytes
 
